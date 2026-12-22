@@ -1,1 +1,2 @@
 SignalInStatic1 @ git+https://github.com/grahaminn/SignalInStatic1.git@94e233b329affd4a43653064c6d381fe7163437f
+matplotlib==3.10.3
