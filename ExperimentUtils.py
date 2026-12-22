@@ -1,8 +1,17 @@
 import matplotlib.pyplot as plt
 import numpy as np
+from numpy.typing import ArrayLike
 
 
-def plot_results(max_episodes, model_name, env_name, rewards, best_reward, n_boot=1000, seed=0):
+def plot_results(
+    max_episodes: int,
+    model_name: str,
+    env_name: str,
+    rewards: ArrayLike,
+    best_reward: float,
+    n_boot: int = 1000,
+    seed: int = 0,
+) -> None:
     """Plots smoothed discounted reward as a fraction of the best achievable reward,
     so results on different lakes and slip levels share one scale (1.0 = optimal).
     best_reward is the optimal value of the start state from value iteration.
