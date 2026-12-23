@@ -73,7 +73,7 @@ class DeepQNetwork(torch.nn.Module):
 
 class DQNAgent(AbstractAgent):
     """DQN with epsilon-greedy exploration; epsilon decays linearly from `epsilon` to 0
-    over the run."""
+    after warm-up over decay_episodes (all remaining episodes by default)."""
 
     name = 'DQN'
 
@@ -83,6 +83,7 @@ class DQNAgent(AbstractAgent):
         seed: int,
         epsilon: float,
         *,
+        decay_episodes: int | None = None,
         gamma: float,
         learning_rate: float,
         batch_size: int,
@@ -94,6 +95,9 @@ class DQNAgent(AbstractAgent):
         learning_starts: int = 0,
         device: str | torch.device = "cpu",
     ) -> None:
+        if decay_episodes is not None and decay_episodes < 2:
+            raise ValueError("decay_episodes must be at least 2")
+        self.decay_episodes = decay_episodes
         self.epsilon = epsilon
         super().__init__(
             env, seed, gamma, learning_rate, batch_size, target_update_frequency,
@@ -106,9 +110,19 @@ class DQNAgent(AbstractAgent):
                             self.fc_out_features, seed=self.seed, device=self.device)
 
     def begin_training(self, max_episodes: int) -> None:
-        self.epsilons = np.linspace(self.epsilon, 0, max_episodes)
+        # The number of episodes occupied by the step-based warm-up varies by seed.
+        self.epsilons = np.ones(max_episodes)
+        self.decay_start: int | None = None
 
     def select_action(self, encoded_state: State | torch.Tensor, episode: int) -> int:
+        # AbstractAgent first calls this method after the random warm-up.
+        if self.decay_start is None:
+            self.decay_start = episode
+            remaining = len(self.epsilons) - episode
+            decay = self.decay_episodes or remaining
+            self.epsilons[episode:] = 0.0
+            self.epsilons[episode:episode + decay] = np.linspace(self.epsilon, 0, decay)[:remaining]
+
         if self.random_state.rand() < self.epsilons[episode]:
             return int(self.random_state.choice(self.n_actions))
         with torch.inference_mode():

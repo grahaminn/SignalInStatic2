@@ -4,6 +4,8 @@ from typing import Protocol
 import numpy as np
 import torch
 
+from ExperimentUtils import max_state_action_pairs
+from FrozenLakeImageWrapper import FrozenLakeImageWrapper
 from ReplayBuffer import ReplayBuffer, State
 
 
@@ -23,7 +25,47 @@ class ImageEnvironment(Protocol):
     def step(self, action: int) -> tuple[int, State, float, bool, bool, dict[str, object]]: ...
 
 
-class AbstractAgent(ABC):
+class StateActionCoverage:
+    """Cumulative coverage of requested actions across the lifetime of one agent."""
+
+    def __init__(self, env: ImageEnvironment, learning_starts: int) -> None:
+        # In a real environment we rarely know how many state-action pairs are
+        # reachable. We can still count visited pairs, but cannot give a percentage.
+        self._maximum_pairs = (
+            max_state_action_pairs(env) if isinstance(env, FrozenLakeImageWrapper) else None
+        )
+        self._visited_pairs: set[tuple[int, int]] = set()
+        self.coverage_by_episode: list[float | None] = []
+        self.warmup_coverage: float | None = (
+            self.state_action_coverage() if learning_starts == 0 else None
+        )
+        self.learning_starts = learning_starts
+        self.total_steps = 0
+
+    def visited_state_action_pairs(self) -> frozenset[tuple[int, int]]:
+        """Return a snapshot of distinct (starting square, requested action) pairs."""
+        return frozenset(self._visited_pairs)
+
+    def state_action_count(self) -> int:
+        return len(self._visited_pairs)
+
+    def state_action_coverage(self) -> float | None:
+        """Return a percentage from 0 to 100, or None if the maximum is unknown."""
+        if not self._maximum_pairs:
+            return None
+        return 100.0 * self.state_action_count() / self._maximum_pairs
+
+    def _record_step(self, state: int, action: int, done: bool) -> None:
+        # Count real interactions only, including warm-up and moves blocked by walls.
+        self._visited_pairs.add((int(state), int(action)))
+        self.total_steps += 1
+        if self.total_steps == self.learning_starts:
+            self.warmup_coverage = self.state_action_coverage()
+        if done:
+            self.coverage_by_episode.append(self.state_action_coverage())
+
+
+class AbstractAgent(StateActionCoverage, ABC):
     """Base class for every deep Q-learning method in this project.
 
     All agents are used the same way:
@@ -69,9 +111,9 @@ class AbstractAgent(ABC):
         self.fc_out_features = fc_out_features
         # learning_starts: number of initial agent steps that take uniformly random actions,
         # with no training until then (Nikolov et al., 2019, use 50,000 on Atari). Without it,
-        # actions the agent never tries keep their random initial values, and IDS can get stuck
+        # actions the agent never tries keep their random initial values, and an agent can get stuck
         # repeating one move (e.g. walking into a wall) for the whole run.
-        self.learning_starts = learning_starts
+        super().__init__(env, learning_starts)
         self.n_actions = env.n_actions
 
         self.random_state = np.random.RandomState(seed)
@@ -80,8 +122,7 @@ class AbstractAgent(ABC):
         )
         self.state_images = torch.as_tensor(images, device=self.device)
         self.replay_buffer = ReplayBuffer(buffer_size, seed=seed)
-        self.warmup_rng = np.random.RandomState(10_000 + seed)  # separate RNG: other sampling is unchanged
-        self.total_steps = 0
+        self.warmup_rng = np.random.RandomState(73_291 + seed)  # separate RNG: other sampling is unchanged
 
         self.network = self.build_network().to(self.device)
         self.target_network = self.build_network().to(self.device)
@@ -120,9 +161,9 @@ class AbstractAgent(ABC):
 
                 sum_of_discounted_rewards += self.gamma ** t * reward
                 self.replay_buffer.append((state, action, reward, next_state, terminated, truncated))
+                self._record_step(state, action, terminated or truncated)
                 state = next_state
                 t += 1
-                self.total_steps += 1
 
                 if len(self.replay_buffer) >= self.batch_size and self.total_steps >= self.learning_starts:
                     states, actions, rewards, next_states, ends, timeouts = self.replay_buffer.draw(
