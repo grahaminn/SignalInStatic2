@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Protocol
+from typing import Callable, Protocol
 
 import numpy as np
 import torch
@@ -139,7 +139,9 @@ class AbstractAgent(StateActionCoverage, ABC):
     def begin_training(self, max_episodes: int) -> None:
         """Hook called at the start of learn(), e.g. to build an exploration schedule."""
 
-    def learn(self, max_episodes: int) -> torch.Tensor:
+    def learn(
+        self, max_episodes: int, *, after_episode: Callable[[int], None] | None = None
+    ) -> torch.Tensor:
         self.begin_training(max_episodes)
         env = self.env
         sums_of_rewards = []
@@ -181,5 +183,8 @@ class AbstractAgent(StateActionCoverage, ABC):
 
             if (i % self.target_update_frequency) == 0:
                 self.target_network.load_state_dict(self.network.state_dict())
+
+            if after_episode is not None:
+                after_episode(i + 1)
 
         return torch.tensor(sums_of_rewards)
